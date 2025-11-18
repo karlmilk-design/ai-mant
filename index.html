@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="et">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Õhupallide laskmine — Mäng</title>
+  <style>
+    :root{--bg:#0b1220;--panel:#071028;--accent:#ff6b6b;--accent2:#60a5fa;--muted:#9fb6bd}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;color:#e6f6f8;background:linear-gradient(180deg,#041022 0%, #021018 100%);display:flex;align-items:center;justify-content:center}
+    .wrap{width:min(980px,96vw);background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:12px;padding:16px;box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:20px;margin:0;color:#f1fbff}
+    .controls{display:flex;gap:8px;align-items:center}
+    select,button{background:transparent;border:1px solid rgba(255,255,255,0.06);color:#d7eef2;padding:8px 10px;border-radius:8px}
+    button.primary{background:var(--accent);border:none;color:#111}
+    .game-area{display:flex;gap:12px}
+    .canvas-wrap{background:linear-gradient(180deg,#072036,#051423);border-radius:10px;padding:8px;flex:1;display:flex;flex-direction:column}
+    canvas{width:100%;height:560px;border-radius:8px;background:linear-gradient(180deg,#05263a,#031622);display:block}
+    aside{width:260px;padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent)}
+    .stat{margin-bottom:10px}
+    .stat strong{display:block;font-size:22px}
+    .small{font-size:13px;color:var(--muted)}
+    footer{margin-top:12px;font-size:12px;color:#7f97a0;text-align:center}
+    .btn-row{display:flex;gap:8px}
+    .center{display:flex;align-items:center;justify-content:center}
+    @media (max-width:900px){.game-area{flex-direction:column}.aside{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Õhupallide laskmine</h1>
+      <div class="controls">
+        <label class="small">Raskus</label>
+        <select id="difficulty">
+          <option value="easy">Lihtne</option>
+          <option value="normal" selected>Tavaline</option>
+          <option value="hard">Raske</option>
+        </select>
+        <button id="startBtn" class="primary">Alusta</button>
+      </div>
+    </header>
+
+    <div class="game-area">
+      <div class="canvas-wrap">
+        <canvas id="gameCanvas" width="800" height="560"></canvas>
+        <div class="center" style="margin-top:8px">
+          <div class="small">Vajuta / toksake õhupallile, et selle lõhkuda. Ära lase liiga paljudel õhupallidel lennata ekraani ülaosast välja!</div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="stat"><strong id="score">0</strong><div class="small">Skoor</div></div>
+        <div class="stat"><strong id="lives">5</strong><div class="small">Elu</div></div>
+        <div class="stat"><strong id="popped">0</strong><div class="small">Lõhkenud õhupalle</div></div>
+        <div class="stat"><strong id="missed">0</strong><div class="small">Mitu läks mööda</div></div>
+        <div class="btn-row" style="margin-top:12px">
+          <button id="pauseBtn">Pause</button>
+          <button id="resetBtn">Taasta</button>
+        </div>
+        <hr style="margin:12px 0;border:none;border-top:1px solid rgba(255,255,255,0.03)" />
+        <div class="small">Seaded:</div>
+        <div style="margin-top:8px" class="small">Puutetugi ja hiir toetatud. Mäng salvestab kõrgeima skoori kohalikku brauserisse.</div>
+        <div style="margin-top:10px" class="small">Parim: <strong id="best">0</strong></div>
+      </aside>
+    </div>
+
+    <footer>Sinu uus väike lõbutsemine! Soovid lisafunktsioone (explosive balloon, powerups, levels)? Ütle ja teen.</footer>
+  </div>
+
+<script>
+  // Õhupallide laskmise mäng
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  let W = canvas.width, H = canvas.height;
+
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const poppedEl = document.getElementById('popped');
+  const missedEl = document.getElementById('missed');
+  const bestEl = document.getElementById('best');
+
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const difficultyEl = document.getElementById('difficulty');
+
+  let balloons = [];
+  let particles = [];
+  let score = 0, lives = 5, popped = 0, missed = 0;
+  let running = false, paused = false;
+  let spawnTimer = 0;
+  let best = Number(localStorage.getItem('balloon_best') || 0);
+  bestEl.textContent = best;
+
+  function rand(min,max){ return Math.random()*(max-min)+min }
+
+  function resizeCanvas(){
+    // keep internal size constant to avoid complex scaling
+    // but adapt CSS size — already set via attributes
+  }
+
+  class Balloon{
+    constructor(x,y,r,color,vy,type='normal'){
+      this.x=x;this.y=y;this.r=r;this.color=color;this.vy=vy;this.type=type;this.popped=false
+    }
+    update(dt){
+      this.y -= this.vy*dt;
+    }
+    draw(ctx){
+      // simple balloon: circle + highlight + string
+      ctx.save();
+      ctx.beginPath();
+      ctx.fillStyle=this.color;
+      ctx.ellipse(this.x,this.y,this.r,this.r*1.1,0,0,Math.PI*2);
+      ctx.fill();
+      // shine
+      ctx.beginPath();
+      ctx.fillStyle='rgba(255,255,255,0.25)';
+      ctx.ellipse(this.x - this.r*0.4, this.y - this.r*0.5, this.r*0.35, this.r*0.25, -0.4,0,Math.PI*2);
+      ctx.fill();
+      // string
+      ctx.beginPath();
+      ctx.strokeStyle='rgba(220,220,220,0.25)';
+      ctx.moveTo(this.x,this.y+this.r*1.05);
+      ctx.lineTo(this.x,this.y+this.r*1.9);
+      ctx.stroke();
+      ctx.restore();
+    }
+    contains(px,py){
+      // simple circle hit test (ellipse approximated as circle)
+      const dx = px - this.x; const dy = py - this.y;
+      return dx*dx + dy*dy <= this.r*this.r;
+    }
+  }
+
+  class Particle{
+    constructor(x,y,dx,dy,life,color){this.x=x;this.y=y;this.dx=dx;this.dy=dy;this.life=life;this.color=color}
+    update(dt){this.x+=this.dx*dt;this.y+=this.dy*dt;this.life-=dt}
+    draw(ctx){if(this.life<=0) return;ctx.save();ctx.globalAlpha=Math.max(0, this.life/1.2);ctx.fillStyle=this.color;ctx.fillRect(this.x-2,this.y-2,4,4);ctx.restore()}
+  }
+
+  function spawnBalloon(difficulty){
+    const edgePadding = 40;
+    const x = rand(edgePadding, W-edgePadding);
+    const y = H + 40; // spawn below bottom so it rises into view
+    let r = rand(18,36);
+    let vy;
+    if(difficulty==='easy'){ vy = rand(30,55); }
+    else if(difficulty==='normal'){ vy = rand(55,85); }
+    else { vy = rand(80,120); }
+    const colors = ['#ff6b6b','#f59e0b','#60a5fa','#34d399','#a78bfa','#fb7185'];
+    const color = colors[Math.floor(Math.random()*colors.length)];
+    const b = new Balloon(x,y,r,color,vy);
+    balloons.push(b);
+  }
+
+  function popBalloon(b){
+    b.popped = true;
+    score += Math.round(b.r);
+    popped += 1;
+    scoreEl.textContent = score;
+    poppedEl.textContent = popped;
+    // spawn particles
+    for(let i=0;i<18;i++){
+      const ang = Math.random()*Math.PI*2;
+      const sp = rand(40,220);
+      particles.push(new Particle(b.x, b.y, Math.cos(ang)*sp, Math.sin(ang)*sp, rand(0.4,1.2), b.color));
+    }
+    // sound using WebAudio
+    try{ popSound(); }catch(e){}
+  }
+
+  // simple pop sound
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  function popSound(){
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(rand(500,900), audioCtx.currentTime);
+    g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.12, audioCtx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.18);
+    o.connect(g); g.connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.2);
+  }
+
+  function update(dt){
+    // spawn logic based on difficulty
+    const diff = difficultyEl.value;
+    const baseSpawn = diff==='easy'?1.1:diff==='normal'?0.85:0.6; // lower => spawn more often
+    spawnTimer -= dt;
+    if(spawnTimer <= 0){
+      spawnTimer = rand(0.25, 0.7) * baseSpawn;
+      spawnBalloon(diff);
+    }
+
+    // update balloons
+    for(let i=balloons.length-1;i>=0;i--){
+      const b = balloons[i];
+      b.update(dt);
+      if(b.popped){ balloons.splice(i,1); continue; }
+      if(b.y + b.r < -20){ // escaped top
+        balloons.splice(i,1);
+        missed += 1; missedEl.textContent = missed;
+        lives -= 1; livesEl.textContent = lives;
+        if(lives <= 0) { endGame(); }
+      }
+    }
+
+    // particles
+    for(let i=particles.length-1;i>=0;i--){
+      particles[i].update(dt);
+      if(particles[i].life <= 0) particles.splice(i,1);
+    }
+  }
+
+  function draw(){
+    // background
+    ctx.clearRect(0,0,W,H);
+    // subtle gradient sky
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#082434'); g.addColorStop(1,'#03121a');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+    // draw balloons sorted by y (so higher ones draw first)
+    const sorted = balloons.slice().sort((a,b)=>b.y-a.y);
+    for(const b of sorted) b.draw(ctx);
+
+    // particles
+    for(const p of particles) p.draw(ctx);
+
+    // HUD crosshair
+    // draw nothing to keep uncluttered
+  }
+
+  let last = performance.now();
+  function loop(now){
+    if(!running || paused){ last = now; requestAnimationFrame(loop); return; }
+    const dt = Math.min(0.03, (now - last)/1000);
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function startGame(){
+    score = 0; popped = 0; missed = 0; lives = 5;
+    scoreEl.textContent = score; poppedEl.textContent = popped; missedEl.textContent = missed; livesEl.textContent = lives;
+    balloons = []; particles = [];
+    running = true; paused = false; startBtn.textContent = 'Mängib...'; pauseBtn.textContent = 'Pause';
+    spawnTimer = 0.4;
+    last = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function endGame(){
+    running = false; startBtn.textContent = 'Alusta';
+    if(score > best){ best = score; localStorage.setItem('balloon_best', String(best)); bestEl.textContent = best; }
+    // show simple alert
+    setTimeout(()=>{
+      const again = confirm(`Mäng läbi! Skoor: ${score}. Tahad uuesti?`);
+      if(again) startGame();
+    },200);
+  }
+
+  // Input handling
+  function getPos(e){
+    const rect = canvas.getBoundingClientRect();
+    let x,y;
+    if(e.touches && e.touches[0]){ x = e.touches[0].clientX - rect.left; y = e.touches[0].clientY - rect.top; }
+    else { x = e.clientX - rect.left; y = e.clientY - rect.top; }
+    // scale to canvas internal coords
+    const scaleX = canvas.width / rect.width; const scaleY = canvas.height / rect.height;
+    return {x: x*scaleX, y: y*scaleY};
+  }
+
+  canvas.addEventListener('click', (e)=>{
+    if(!running) return;
+    const p = getPos(e);
+    // check balloons from topmost (smallest y) to bottommost so user pops front ones first
+    for(let i=balloons.length-1;i>=0;i--){
+      if(balloons[i].contains(p.x,p.y)){
+        popBalloon(balloons[i]);
+        return;
+      }
+    }
+  });
+
+  // support touch
+  canvas.addEventListener('touchstart', (e)=>{ e.preventDefault(); canvas.dispatchEvent(new MouseEvent('click', {clientX: e.touches[0].clientX, clientY: e.touches[0].clientY})); });
+
+  startBtn.addEventListener('click', ()=>{
+    if(running) return; // already running
+    // resume audio context on user gesture (some browsers require)
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+    startGame();
+  });
+
+  pauseBtn.addEventListener('click', ()=>{
+    if(!running) return;
+    paused = !paused; pauseBtn.textContent = paused ? 'Jätka' : 'Pause';
+  });
+
+  resetBtn.addEventListener('click', ()=>{
+    running = false; paused = false; balloons = []; particles = []; score = 0; popped = 0; missed = 0; lives = 5;
+    scoreEl.textContent = score; poppedEl.textContent = popped; missedEl.textContent = missed; livesEl.textContent = lives; startBtn.textContent='Alusta';
+  });
+
+  // animation for balloons: small horizontal drift
+  setInterval(()=>{
+    for(const b of balloons){ b.x += Math.sin((performance.now()/1000) + b.x)*0.2; }
+  }, 120);
+
+  // initial canvas draw
+  draw();
+</script>
+</body>
+</html>
